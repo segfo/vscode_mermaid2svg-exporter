@@ -1,0 +1,8 @@
+**/.git/**
+**/node_modules/**
+src/**
+build.mjs
+tsconfig.json
+**/*.ts
+**/*.map
+!dist/**

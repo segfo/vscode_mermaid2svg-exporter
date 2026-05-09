@@ -1,0 +1,88 @@
+{
+  "name": "mermaid-svg-exporter",
+  "displayName": "Mermaid SVG Exporter",
+  "description": "Export Mermaid diagrams as optimized SVG files with zero external dependencies.",
+  "version": "0.1.0",
+  "publisher": "mermaid-svg-exporter",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/segfo/vscode_mermaid2svg-exporter"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onLanguage:markdown"
+  ],
+  "main": "./dist/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "mermaidSvgExporter.export",
+        "title": "Export Mermaid as SVG"
+      },
+      {
+        "command": "mermaidSvgExporter.exportAll",
+        "title": "Export All Mermaid Blocks as SVG"
+      },
+      {
+        "command": "mermaidSvgExporter.copySvg",
+        "title": "Copy Mermaid SVG to Clipboard"
+      }
+    ],
+    "configuration": {
+      "title": "Mermaid SVG Exporter",
+      "properties": {
+        "mermaidSvgExporter.outputDirectory": {
+          "type": "string",
+          "default": "",
+          "description": "Output directory for SVG files. Empty string means adjacent to source file."
+        },
+        "mermaidSvgExporter.theme": {
+          "type": "string",
+          "enum": [
+            "default",
+            "dark",
+            "forest",
+            "neutral"
+          ],
+          "default": "default",
+          "description": "Mermaid rendering theme."
+        },
+        "mermaidSvgExporter.optimizeSvg": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run SVGO optimization on rendered SVG."
+        },
+        "mermaidSvgExporter.renderTimeout": {
+          "type": "number",
+          "default": 5000,
+          "description": "Render timeout in milliseconds."
+        }
+      }
+    }
+  },
+  "dependencies": {
+    "markdown-it": "^14.1.0",
+    "mermaid": "^11.4.1",
+    "svgo": "^3.3.2"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.1.2",
+    "@types/node": "^20.17.9",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.9.1",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.2"
+  },
+  "scripts": {
+    "compile": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "vscode:prepublish": "node build.mjs",
+    "package": "vsce package --no-dependencies --allow-missing-repository"
+  }
+}
