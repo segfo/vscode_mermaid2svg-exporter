@@ -9,5 +9,9 @@ export function patchSvg(svg: string): string {
   // Strip accidental <div> wrapper
   svg = svg.replace(/^<div[^>]*>([\s\S]*)<\/div>$/i, "$1").trim();
 
+  // DOMPurify outputs HTML void elements like <br> without self-closing slash,
+  // which breaks SVGO's XML parser. Normalize to <br/> for valid SVG/XML.
+  svg = svg.replace(/<br\s*>/gi, "<br/>");
+
   return svg;
 }
