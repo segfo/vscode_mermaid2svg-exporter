@@ -25,7 +25,12 @@ export interface RenderErrorResponse {
   error: string;
 }
 
-export type WebviewMessage = RenderResponse | RenderErrorResponse;
+// Sent once by the webview after its message listener is registered
+export interface ReadyMessage {
+  type: "ready";
+}
+
+export type WebviewMessage = RenderResponse | RenderErrorResponse | ReadyMessage;
 
 export interface Renderer {
   render(code: string, options: RenderOptions): Promise<string>;

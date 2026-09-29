@@ -221,6 +221,25 @@ Initialize mermaid
 Ready
 ```
 
+## Ready 通知
+
+Webview は message listener を登録した直後に Extension へ通知する。
+
+```json
+{ "type": "ready" }
+```
+
+Extension はこの通知を受け取るまで Render Request を送らない。
+
+理由:
+
+- VS Code は Webview の読み込み中に届いた message を溜めておき、「読み込み完了」か「200ms 経過」の早い方で Webview へ渡す
+- renderer bundle（mermaid 同梱で約3MB）の実行が 200ms を超えると、listener 登録前に message が渡されて消える
+- 対策前は、Webview 生成直後の最初の Render Request（一括 Export の1番目の block）がまれに timeout していた
+
+Ready 待ちには上限 30秒 を設ける（renderer bundle が読み込めないとき Render Queue が詰まるのを防ぐ）。
+Panel が閉じられたら Ready 待ちを失敗させ、次の Render で Panel と Ready 待ちを作り直す。
+
 ---
 
 # Render Request
@@ -521,6 +540,20 @@ Promise.race([
   timeout(5000)
 ]);
 ```
+
+timeout の計測は Ready 通知を受け取った後に始める（Webview の読み込み時間を含めない）。
+
+## Timeout 時の再送
+
+timeout したときだけ、同じ Render Request を1回だけ再送する（Render Queue の同じ1件の中で行う）。
+
+再送しないもの:
+
+- Mermaid が返したエラー（構文エラー等）: 何度送っても同じ結果になる
+- Panel が閉じられた: 再送するとユーザーが閉じたタブを開き直してしまう
+- Ready 待ちの上限超過: renderer bundle が読み込めていないので、再送しても届かない
+
+Ready 通知があれば再送は発動しない想定なので、発動したら Output パネル「Mermaid SVG Exporter」へ warning を1行書く（原因不明の取りこぼしを再送で隠さないため）。
 
 ---
 

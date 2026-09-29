@@ -1,5 +1,10 @@
 import mermaid from "mermaid";
-import type { RenderRequest, RenderResponse, RenderErrorResponse } from "../renderer/Renderer";
+import type {
+  RenderRequest,
+  RenderResponse,
+  RenderErrorResponse,
+  ReadyMessage,
+} from "../renderer/Renderer";
 
 declare function acquireVsCodeApi(): {
   postMessage(message: unknown): void;
@@ -53,3 +58,9 @@ window.addEventListener("message", (event) => {
     handleRenderRequest(message);
   }
 });
+
+// VS Code flushes messages queued during load after at most 200ms, even if this
+// script has not run yet; requests delivered before the listener exists are lost.
+// The extension waits for this message before sending any render request.
+const ready: ReadyMessage = { type: "ready" };
+vscode.postMessage(ready);

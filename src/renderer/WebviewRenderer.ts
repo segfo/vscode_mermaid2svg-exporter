@@ -12,8 +12,29 @@ import { hashContent } from "../util/hash";
 import { optimizeSvg } from "../svg/optimizeSvg";
 import { patchSvg } from "../svg/patchSvg";
 
+// Upper bound for the webview to load renderer.js and send "ready".
+// Without it, a webview that never loads would block the render queue forever.
+const READY_TIMEOUT_MS = 30000;
+
+// Only a missing reply is retried; mermaid errors and disposal are not.
+class RenderTimeoutError extends Error {}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  onTimeout: () => Error
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(onTimeout()), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 export class WebviewRenderer implements Renderer {
   private panel: vscode.WebviewPanel | null = null;
+  // Resolves when the current panel's webview can receive render requests
+  private ready: Promise<void> | null = null;
   private queue = new RenderQueue();
   private cache = new Map<string, string>();
   private pendingRequests = new Map<
@@ -22,17 +43,21 @@ export class WebviewRenderer implements Renderer {
   >();
   private messageDisposable: vscode.Disposable | null = null;
   private readonly extensionUri: vscode.Uri;
+  private readonly log: vscode.LogOutputChannel;
 
   constructor(extensionUri: vscode.Uri) {
     this.extensionUri = extensionUri;
+    this.log = vscode.window.createOutputChannel("Mermaid SVG Exporter", {
+      log: true,
+    });
   }
 
   private generateNonce(): string {
     return crypto.randomBytes(16).toString("base64url");
   }
 
-  private getOrCreatePanel(): vscode.WebviewPanel {
-    if (this.panel) return this.panel;
+  private getOrCreatePanel(): { panel: vscode.WebviewPanel; ready: Promise<void> } {
+    if (this.panel && this.ready) return { panel: this.panel, ready: this.ready };
 
     const panel = vscode.window.createWebviewPanel(
       "mermaidSvgRenderer",
@@ -46,6 +71,15 @@ export class WebviewRenderer implements Renderer {
         ],
       }
     );
+
+    let resolveReady!: () => void;
+    let rejectReady!: (err: Error) => void;
+    const ready = new Promise<void>((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    // Disposal may reject this while no render is waiting on it
+    ready.catch(() => undefined);
 
     const nonce = this.generateNonce();
     const rendererUri = panel.webview.asWebviewUri(
@@ -68,6 +102,11 @@ export class WebviewRenderer implements Renderer {
 
     this.messageDisposable = panel.webview.onDidReceiveMessage(
       (message: WebviewMessage) => {
+        if (message.type === "ready") {
+          resolveReady();
+          return;
+        }
+
         const pending = this.pendingRequests.get(message.requestId);
         if (!pending) return;
         this.pendingRequests.delete(message.requestId);
@@ -82,6 +121,8 @@ export class WebviewRenderer implements Renderer {
 
     panel.onDidDispose(() => {
       this.panel = null;
+      this.ready = null;
+      rejectReady(new Error("Webview was disposed before it became ready"));
       this.messageDisposable?.dispose();
       this.messageDisposable = null;
       for (const [, handlers] of this.pendingRequests) {
@@ -91,7 +132,8 @@ export class WebviewRenderer implements Renderer {
     });
 
     this.panel = panel;
-    return panel;
+    this.ready = ready;
+    return { panel, ready };
   }
 
   async render(code: string, options: RenderOptions): Promise<string> {
@@ -99,7 +141,24 @@ export class WebviewRenderer implements Renderer {
     const cached = this.cache.get(cacheKey);
     if (cached) return cached;
 
-    return this.queue.enqueue(() => this.renderOne(code, options, cacheKey));
+    return this.queue.enqueue(() => this.renderWithRetry(code, options, cacheKey));
+  }
+
+  private async renderWithRetry(
+    code: string,
+    options: RenderOptions,
+    cacheKey: string
+  ): Promise<string> {
+    try {
+      return await this.renderOne(code, options, cacheKey);
+    } catch (err) {
+      if (!(err instanceof RenderTimeoutError)) throw err;
+      // Not expected once the ready handshake is in place. Logged so that an
+      // unknown cause of lost replies stays visible instead of being masked.
+      const firstLine = code.split("\n", 1)[0];
+      this.log.warn(`${err.message}; retrying once. Diagram: ${firstLine}`);
+      return this.renderOne(code, options, cacheKey);
+    }
   }
 
   private async renderOne(
@@ -107,18 +166,20 @@ export class WebviewRenderer implements Renderer {
     options: RenderOptions,
     cacheKey: string
   ): Promise<string> {
-    const panel = this.getOrCreatePanel();
+    const { panel, ready } = this.getOrCreatePanel();
+    // Start the render timeout only after the webview is listening, so
+    // webview load time does not count against it
+    await withTimeout(
+      ready,
+      READY_TIMEOUT_MS,
+      () =>
+        new Error(`Renderer webview did not become ready within ${READY_TIMEOUT_MS}ms`)
+    );
+
     const requestId = crypto.randomUUID();
 
     const renderPromise = new Promise<string>((resolve, reject) => {
       this.pendingRequests.set(requestId, { resolve, reject });
-    });
-
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      setTimeout(() => {
-        this.pendingRequests.delete(requestId);
-        reject(new Error(`Render timed out after ${options.timeout}ms`));
-      }, options.timeout);
     });
 
     const request: RenderRequest = {
@@ -130,7 +191,10 @@ export class WebviewRenderer implements Renderer {
 
     panel.webview.postMessage(request);
 
-    let svg = await Promise.race([renderPromise, timeoutPromise]);
+    let svg = await withTimeout(renderPromise, options.timeout, () => {
+      this.pendingRequests.delete(requestId);
+      return new RenderTimeoutError(`Render timed out after ${options.timeout}ms`);
+    });
     svg = patchSvg(svg);
     if (options.optimizeSvg) {
       svg = optimizeSvg(svg);
@@ -143,8 +207,10 @@ export class WebviewRenderer implements Renderer {
   dispose(): void {
     this.panel?.dispose();
     this.panel = null;
+    this.ready = null;
     this.messageDisposable?.dispose();
     this.messageDisposable = null;
     this.cache.clear();
+    this.log.dispose();
   }
 }
