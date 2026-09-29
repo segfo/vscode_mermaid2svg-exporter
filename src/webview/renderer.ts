@@ -1,9 +1,11 @@
 import mermaid from "mermaid";
 import type {
+  ExtensionMessage,
   RenderRequest,
   RenderResponse,
   RenderErrorResponse,
   ReadyMessage,
+  StatusMessage,
 } from "../renderer/Renderer";
 
 declare function acquireVsCodeApi(): {
@@ -52,12 +54,58 @@ async function handleRenderRequest(request: RenderRequest): Promise<void> {
   }
 }
 
+function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  text?: string,
+  className?: string
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  // textContent, never innerHTML: error messages contain the user's diagram source
+  if (text !== undefined) el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+
+function setStatus(status: Omit<StatusMessage, "type">): void {
+  const container = document.getElementById("status");
+  if (!container) return;
+  container.dataset.level = status.level;
+
+  const children: HTMLElement[] = [element("div", status.text, "status-text")];
+  const failures = status.failures ?? [];
+  if (failures.length > 0) {
+    children.push(element("div", `失敗したブロック（${failures.length}件）`, "failures-title"));
+    const table = element("table");
+    const header = element("tr");
+    for (const title of ["ブロック", "開始行", "段階", "理由"]) {
+      header.append(element("th", title));
+    }
+    table.append(header);
+    for (const failure of failures) {
+      const row = element("tr");
+      row.append(
+        element("td", String(failure.block)),
+        element("td", String(failure.line)),
+        element("td", failure.stage),
+        element("td", failure.reason, "reason")
+      );
+      table.append(row);
+    }
+    children.push(table);
+  }
+  container.replaceChildren(...children);
+}
+
 window.addEventListener("message", (event) => {
-  const message = event.data as RenderRequest;
+  const message = event.data as ExtensionMessage;
   if (message.type === "render") {
     handleRenderRequest(message);
+  } else if (message.type === "status") {
+    setStatus(message);
   }
 });
+
+setStatus({ text: "待機中", level: "done" });
 
 // VS Code flushes messages queued during load after at most 200ms, even if this
 // script has not run yet; requests delivered before the listener exists are lost.

@@ -1,19 +1,48 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ja">
 <head>
   <meta charset="UTF-8" />
   <meta
     http-equiv="Content-Security-Policy"
     content="default-src 'none'; script-src 'nonce-__NONCE__'; style-src 'unsafe-inline';"
   />
-  <title>Mermaid Renderer</title>
+  <title>Mermaid SVG Exporter</title>
   <style>
+    /* body stays hidden: mermaid.render() puts its scratch element into body */
     body { visibility: hidden; overflow: hidden; margin: 0; padding: 0; }
     #render-target { position: absolute; left: -9999px; top: -9999px; }
+
+    #status {
+      visibility: visible;
+      position: fixed;
+      inset: 0;
+      padding: 16px;
+      overflow: auto;
+      color: var(--vscode-foreground);
+      font-family: var(--vscode-font-family);
+      font-size: var(--vscode-font-size);
+    }
+    #status[data-level="error"] .status-text,
+    #status .failures-title { color: var(--vscode-errorForeground); }
+    #status .failures-title { margin: 16px 0 8px; font-weight: bold; }
+    #status table { width: 100%; border-collapse: collapse; }
+    #status th, #status td {
+      border: 1px solid var(--vscode-editorWidget-border);
+      padding: 4px 8px;
+      text-align: left;
+      vertical-align: top;
+    }
+    #status th { background: var(--vscode-editorWidget-background); white-space: nowrap; }
+    #status td.reason {
+      width: 100%;
+      font-family: var(--vscode-editor-font-family);
+      white-space: pre-wrap;
+    }
   </style>
 </head>
 <body>
   <div id="render-target"></div>
+  <div id="status" data-level="busy"><div class="status-text">Webview準備中…</div></div>
   <script nonce="__NONCE__" src="__RENDERER_URI__"></script>
 </body>
 </html>

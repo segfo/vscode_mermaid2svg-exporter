@@ -2,9 +2,12 @@ import * as vscode from "vscode";
 import * as crypto from "crypto";
 import * as fs from "fs";
 import type {
+  FailedBlock,
   Renderer,
   RenderOptions,
   RenderRequest,
+  StatusLevel,
+  StatusMessage,
   WebviewMessage,
 } from "./Renderer";
 import { RenderQueue } from "./RenderQueue";
@@ -61,7 +64,7 @@ export class WebviewRenderer implements Renderer {
 
     const panel = vscode.window.createWebviewPanel(
       "mermaidSvgRenderer",
-      "Mermaid Renderer",
+      "Mermaid SVG Exporter",
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
       {
         enableScripts: true,
@@ -136,35 +139,61 @@ export class WebviewRenderer implements Renderer {
     return { panel, ready };
   }
 
-  async render(code: string, options: RenderOptions): Promise<string> {
+  async render(code: string, options: RenderOptions, label?: string): Promise<string> {
     const cacheKey = hashContent(code, options.theme);
     const cached = this.cache.get(cacheKey);
     if (cached) return cached;
 
-    return this.queue.enqueue(() => this.renderWithRetry(code, options, cacheKey));
+    return this.queue.enqueue(() => this.renderWithRetry(code, options, cacheKey, label));
+  }
+
+  // Shows a command's result in the renderer tab. Does nothing while the tab is
+  // closed: the tab is not reopened just to show a status.
+  showStatus(text: string, level: StatusLevel, failures?: FailedBlock[]): void {
+    const { panel, ready } = this;
+    if (!panel || !ready) return;
+
+    // The time tells a repeated identical run apart from the previous one
+    const time = level === "busy" ? "" : `（${new Date().toLocaleTimeString("ja-JP")}）`;
+    const message: StatusMessage = { type: "status", text: text + time, level, failures };
+    // Like render requests, a status posted before "ready" would be lost
+    ready.then(
+      () => {
+        if (this.panel === panel) panel.webview.postMessage(message);
+      },
+      () => undefined
+    );
   }
 
   private async renderWithRetry(
     code: string,
     options: RenderOptions,
-    cacheKey: string
+    cacheKey: string,
+    label: string | undefined
   ): Promise<string> {
+    const target = label ? `: ${label}` : "";
     try {
-      return await this.renderOne(code, options, cacheKey);
+      return await this.renderOne(code, options, cacheKey, `SVG生成中${target}`);
     } catch (err) {
       if (!(err instanceof RenderTimeoutError)) throw err;
       // Not expected once the ready handshake is in place. Logged so that an
       // unknown cause of lost replies stays visible instead of being masked.
       const firstLine = code.split("\n", 1)[0];
       this.log.warn(`${err.message}; retrying once. Diagram: ${firstLine}`);
-      return this.renderOne(code, options, cacheKey);
+      return this.renderOne(
+        code,
+        options,
+        cacheKey,
+        `SVG生成中（応答が無いため送り直し）${target}`
+      );
     }
   }
 
   private async renderOne(
     code: string,
     options: RenderOptions,
-    cacheKey: string
+    cacheKey: string,
+    statusText: string
   ): Promise<string> {
     const { panel, ready } = this.getOrCreatePanel();
     // Start the render timeout only after the webview is listening, so
@@ -175,6 +204,9 @@ export class WebviewRenderer implements Renderer {
       () =>
         new Error(`Renderer webview did not become ready within ${READY_TIMEOUT_MS}ms`)
     );
+
+    const status: StatusMessage = { type: "status", text: statusText, level: "busy" };
+    panel.webview.postMessage(status);
 
     const requestId = crypto.randomUUID();
 

@@ -1,5 +1,7 @@
 import * as vscode from "vscode";
+import * as path from "path";
 import type { WebviewRenderer } from "../renderer/WebviewRenderer";
+import type { FailedBlock } from "../renderer/Renderer";
 import { extractMermaidBlocks, findBlockAtCursor } from "../markdown/extractMermaid";
 import { getConfig, toRenderOptions } from "../config/settings";
 
@@ -22,15 +24,21 @@ export function createCopySvgCommand(renderer: WebviewRenderer) {
     const cursorLine = editor.selection.active.line;
     const targetBlock = findBlockAtCursor(blocks, cursorLine) ?? blocks[0];
     const cfg = getConfig();
+    const label = `${path.basename(document.uri.fsPath)} のブロック ${targetBlock.index}`;
 
+    let stage: FailedBlock["stage"] = "描画";
     try {
-      const svg = await renderer.render(targetBlock.code, toRenderOptions(cfg));
+      const svg = await renderer.render(targetBlock.code, toRenderOptions(cfg), label);
+      stage = "書き込み";
       await vscode.env.clipboard.writeText(svg);
+      renderer.showStatus(`完了: ${label} をクリップボードへコピーしました`, "done");
       vscode.window.showInformationMessage("SVG copied to clipboard.");
     } catch (err) {
-      vscode.window.showErrorMessage(
-        `Copy failed: ${err instanceof Error ? err.message : String(err)}`
-      );
+      const reason = err instanceof Error ? err.message : String(err);
+      renderer.showStatus(`失敗: ${label}`, "error", [
+        { block: targetBlock.index, line: targetBlock.lineStart + 1, stage, reason },
+      ]);
+      vscode.window.showErrorMessage(`Copy failed: ${reason}`);
     }
   };
 }

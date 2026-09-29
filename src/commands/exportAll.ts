@@ -1,5 +1,7 @@
 import * as vscode from "vscode";
+import * as path from "path";
 import type { WebviewRenderer } from "../renderer/WebviewRenderer";
+import type { FailedBlock } from "../renderer/Renderer";
 import { extractMermaidBlocks } from "../markdown/extractMermaid";
 import { resolveOutputPath, writeSvgFile } from "../util/file";
 import { getConfig, toRenderOptions } from "../config/settings";
@@ -22,9 +24,11 @@ export function createExportAllCommand(renderer: WebviewRenderer) {
 
     const cfg = getConfig();
     const renderOptions = toRenderOptions(cfg);
+    const fileName = path.basename(document.uri.fsPath);
 
     let successCount = 0;
     const errors: string[] = [];
+    const failures: FailedBlock[] = [];
 
     await vscode.window.withProgress(
       {
@@ -39,19 +43,32 @@ export function createExportAllCommand(renderer: WebviewRenderer) {
             increment: 100 / blocks.length,
           });
 
+          let stage: FailedBlock["stage"] = "描画";
           try {
-            const svg = await renderer.render(block.code, renderOptions);
+            const label = `${fileName} のブロック ${block.index}/${blocks.length}`;
+            const svg = await renderer.render(block.code, renderOptions, label);
+            stage = "書き込み";
             const outputUri = resolveOutputPath(document.uri, block.index, cfg.outputDirectory);
             await writeSvgFile(outputUri, svg);
             successCount++;
           } catch (err) {
-            errors.push(
-              `Block ${block.index}: ${err instanceof Error ? err.message : String(err)}`
-            );
+            const reason = err instanceof Error ? err.message : String(err);
+            errors.push(`Block ${block.index}: ${reason}`);
+            failures.push({ block: block.index, line: block.lineStart + 1, stage, reason });
           }
         }
       }
     );
+
+    if (failures.length === 0) {
+      renderer.showStatus(`完了: ${fileName} の ${blocks.length} ブロックを書き出しました`, "done");
+    } else {
+      renderer.showStatus(
+        `完了: ${fileName} の ${blocks.length} ブロック中 ${successCount} ブロックを書き出しました`,
+        "error",
+        failures
+      );
+    }
 
     if (errors.length === 0) {
       vscode.window.showInformationMessage(`Exported ${successCount} SVG file(s) successfully.`);

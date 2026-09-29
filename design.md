@@ -242,6 +242,50 @@ Panel が閉じられたら Ready 待ちを失敗させ、次の Render で Pane
 
 ---
 
+# タブの状態表示
+
+Renderer の Webview は「Mermaid SVG Exporter」タブとして開き、生成の状態を表示する。
+
+```text
+Webview準備中…                         renderer.html に最初から書く
+   ↓
+待機中                                 renderer.js が listener 登録後、Ready 通知の前に書く
+   ↓
+SVG生成中: sample.md のブロック 2/5     Extension が Render Request の直前に送る
+   ↓
+完了: …（時刻） ＋ 失敗したブロックの表   各コマンドが終わりに送る
+```
+
+Extension → Webview:
+
+```json
+{
+  "type": "status",
+  "text": "完了: sample.md の 5 ブロック中 3 ブロックを書き出しました（09:46:52）",
+  "level": "error",
+  "failures": [
+    { "block": 3, "line": 21, "stage": "描画", "reason": "Parse error on line 2: ..." }
+  ]
+}
+```
+
+失敗したブロックだけを表にする（成功したブロックは件数のみ）。列:
+
+- ブロック: Markdown 内の何番目の Mermaid block か（出力ファイル名の番号と同じ）
+- 開始行: ```` ```mermaid ```` の行（1始まり）
+- 段階: `描画`（Webview・Mermaid 側）か `書き込み`（SVG ファイルの保存・クリップボードへのコピー）
+- 理由: エラー文の全文。構文エラーの `^` が揃うよう等幅・改行保持で表示する
+
+設計上の制約:
+
+- mermaid.render() は作業用の要素を body に置くので、body は `visibility: hidden` のまま、状態の欄だけ `visibility: visible` で表示する
+- 状態の message も Ready 通知の後に送る（前に送ると Render Request と同じく消える）
+- VS Code は読み込み完了か 200ms 経過まで Webview を表示しないので、読み込みが速いと「Webview準備中…」は見えない
+- エラー文には利用者の図の本文が混ざるので、表は textContent で組み立てる（innerHTML は使わない）
+- タブが閉じているときは状態を出すためだけにタブを開かない
+
+---
+
 # Render Request
 
 Extension → Webview:
