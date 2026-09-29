@@ -29,6 +29,7 @@ export function createExportSvgCommand(renderer: WebviewRenderer) {
 
     let outputUri: vscode.Uri | undefined;
     let failure: FailedBlock | undefined;
+    renderer.showProgress(`書き出し中: ${label}`, 0, 1);
 
     await vscode.window.withProgress(
       {
@@ -39,7 +40,7 @@ export function createExportSvgCommand(renderer: WebviewRenderer) {
       async () => {
         let stage: FailedBlock["stage"] = "描画";
         try {
-          const svg = await renderer.render(targetBlock.code, toRenderOptions(cfg), label);
+          const svg = await renderer.render(targetBlock.code, toRenderOptions(cfg));
           stage = "書き込み";
           outputUri = resolveOutputPath(document.uri, targetBlock.index, cfg.outputDirectory);
           await writeSvgFile(outputUri, svg);
@@ -55,16 +56,13 @@ export function createExportSvgCommand(renderer: WebviewRenderer) {
     );
 
     if (failure) {
-      renderer.showStatus(`失敗: ${label}`, "error", [failure]);
+      renderer.showResult(`失敗: ${label} を書き出せませんでした`, [failure]);
       vscode.window.showErrorMessage(`Export failed: ${failure.reason}`);
       return;
     }
 
     if (outputUri) {
-      renderer.showStatus(
-        `完了: ${label} を ${path.basename(outputUri.fsPath)} へ書き出しました`,
-        "done"
-      );
+      renderer.showResult(`完了: ${label} を ${path.basename(outputUri.fsPath)} へ書き出しました`, []);
       const openAction = "Open SVG";
       const result = await vscode.window.showInformationMessage(
         `SVG exported: ${outputUri.fsPath}`,

@@ -13,8 +13,6 @@ export interface RenderRequest {
   theme: MermaidTheme;
 }
 
-export type StatusLevel = "busy" | "done" | "error";
-
 // One row of the failure table shown in the renderer tab
 export interface FailedBlock {
   block: number;
@@ -24,13 +22,11 @@ export interface FailedBlock {
   reason: string;
 }
 
-// Status text shown in the renderer tab
-export interface StatusMessage {
-  type: "status";
-  text: string;
-  level: StatusLevel;
-  failures?: FailedBlock[];
-}
+// Status shown in the renderer tab. "Webview準備中" is written in renderer.html
+// itself, since nothing can be delivered before the webview is ready.
+export type StatusMessage =
+  | { type: "status"; state: "exporting"; title: string; done: number; total: number }
+  | { type: "status"; state: "finished"; title: string; failures: FailedBlock[] };
 
 export type ExtensionMessage = RenderRequest | StatusMessage;
 
@@ -54,7 +50,6 @@ export interface ReadyMessage {
 export type WebviewMessage = RenderResponse | RenderErrorResponse | ReadyMessage;
 
 export interface Renderer {
-  // label names the block in the renderer tab status, e.g. "sample.md のブロック 2/5"
-  render(code: string, options: RenderOptions, label?: string): Promise<string>;
+  render(code: string, options: RenderOptions): Promise<string>;
   dispose(): void;
 }

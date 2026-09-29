@@ -29,6 +29,8 @@ export function createExportAllCommand(renderer: WebviewRenderer) {
     let successCount = 0;
     const errors: string[] = [];
     const failures: FailedBlock[] = [];
+    const progressTitle = `書き出し中: ${fileName}`;
+    renderer.showProgress(progressTitle, 0, blocks.length);
 
     await vscode.window.withProgress(
       {
@@ -37,7 +39,7 @@ export function createExportAllCommand(renderer: WebviewRenderer) {
         cancellable: false,
       },
       async (progress) => {
-        for (const block of blocks) {
+        for (const [i, block] of blocks.entries()) {
           progress.report({
             message: `Block ${block.index} of ${blocks.length}`,
             increment: 100 / blocks.length,
@@ -45,8 +47,7 @@ export function createExportAllCommand(renderer: WebviewRenderer) {
 
           let stage: FailedBlock["stage"] = "描画";
           try {
-            const label = `${fileName} のブロック ${block.index}/${blocks.length}`;
-            const svg = await renderer.render(block.code, renderOptions, label);
+            const svg = await renderer.render(block.code, renderOptions);
             stage = "書き込み";
             const outputUri = resolveOutputPath(document.uri, block.index, cfg.outputDirectory);
             await writeSvgFile(outputUri, svg);
@@ -56,16 +57,16 @@ export function createExportAllCommand(renderer: WebviewRenderer) {
             errors.push(`Block ${block.index}: ${reason}`);
             failures.push({ block: block.index, line: block.lineStart + 1, stage, reason });
           }
+          renderer.showProgress(progressTitle, i + 1, blocks.length);
         }
       }
     );
 
     if (failures.length === 0) {
-      renderer.showStatus(`完了: ${fileName} の ${blocks.length} ブロックを書き出しました`, "done");
+      renderer.showResult(`完了: ${fileName} の ${blocks.length} ブロックを書き出しました`, []);
     } else {
-      renderer.showStatus(
-        `完了: ${fileName} の ${blocks.length} ブロック中 ${successCount} ブロックを書き出しました`,
-        "error",
+      renderer.showResult(
+        `失敗: ${fileName} の ${blocks.length} ブロック中 ${failures.length} ブロックを書き出せませんでした`,
         failures
       );
     }

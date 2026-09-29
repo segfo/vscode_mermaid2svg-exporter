@@ -22,8 +22,21 @@
       font-family: var(--vscode-font-family);
       font-size: var(--vscode-font-size);
     }
-    #status[data-level="error"] .status-text,
+    #status[data-state="failed"] .status-text,
     #status .failures-title { color: var(--vscode-errorForeground); }
+    #status .progress { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+    #status .bar {
+      flex: 1;
+      height: 6px;
+      background: var(--vscode-editorWidget-background);
+      border: 1px solid var(--vscode-editorWidget-border);
+    }
+    #status .fill {
+      height: 100%;
+      background: var(--vscode-progressBar-background);
+      transition: width 0.2s;
+    }
+    #status .count { white-space: nowrap; }
     #status .failures-title { margin: 16px 0 8px; font-weight: bold; }
     #status table { width: 100%; border-collapse: collapse; }
     #status th, #status td {
@@ -42,7 +55,7 @@
 </head>
 <body>
   <div id="render-target"></div>
-  <div id="status" data-level="busy"><div class="status-text">Webview準備中…</div></div>
+  <div id="status" data-state="preparing"><div class="status-text">Webview準備中…</div></div>
   <script nonce="__NONCE__" src="__RENDERER_URI__"></script>
 </body>
 </html>

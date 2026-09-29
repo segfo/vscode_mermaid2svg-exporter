@@ -6,7 +6,6 @@ import type {
   Renderer,
   RenderOptions,
   RenderRequest,
-  StatusLevel,
   StatusMessage,
   WebviewMessage,
 } from "./Renderer";
@@ -38,6 +37,7 @@ export class WebviewRenderer implements Renderer {
   private panel: vscode.WebviewPanel | null = null;
   // Resolves when the current panel's webview can receive render requests
   private ready: Promise<void> | null = null;
+  private latestStatus: StatusMessage | null = null;
   private queue = new RenderQueue();
   private cache = new Map<string, string>();
   private pendingRequests = new Map<
@@ -83,6 +83,15 @@ export class WebviewRenderer implements Renderer {
     });
     // Disposal may reject this while no render is waiting on it
     ready.catch(() => undefined);
+    // Replace "Webview準備中" with the status given while the tab was loading or closed
+    ready.then(
+      () => {
+        if (this.panel === panel && this.latestStatus) {
+          panel.webview.postMessage(this.latestStatus);
+        }
+      },
+      () => undefined
+    );
 
     const nonce = this.generateNonce();
     const rendererUri = panel.webview.asWebviewUri(
@@ -139,27 +148,37 @@ export class WebviewRenderer implements Renderer {
     return { panel, ready };
   }
 
-  async render(code: string, options: RenderOptions, label?: string): Promise<string> {
+  async render(code: string, options: RenderOptions): Promise<string> {
     const cacheKey = hashContent(code, options.theme);
     const cached = this.cache.get(cacheKey);
     if (cached) return cached;
 
-    return this.queue.enqueue(() => this.renderWithRetry(code, options, cacheKey, label));
+    return this.queue.enqueue(() => this.renderWithRetry(code, options, cacheKey));
   }
 
-  // Shows a command's result in the renderer tab. Does nothing while the tab is
-  // closed: the tab is not reopened just to show a status.
-  showStatus(text: string, level: StatusLevel, failures?: FailedBlock[]): void {
+  // done = blocks already processed (succeeded or failed) out of total
+  showProgress(title: string, done: number, total: number): void {
+    this.showStatus({ type: "status", state: "exporting", title, done, total });
+  }
+
+  showResult(title: string, failures: FailedBlock[]): void {
+    // The time tells a repeated identical run apart from the previous one
+    const time = `（${new Date().toLocaleTimeString("ja-JP")}）`;
+    this.showStatus({ type: "status", state: "finished", title: title + time, failures });
+  }
+
+  // The tab is not opened just to show a status. A status given while the tab
+  // is closed is shown once the next render opens it (see getOrCreatePanel).
+  private showStatus(status: StatusMessage): void {
+    this.latestStatus = status;
     const { panel, ready } = this;
     if (!panel || !ready) return;
-
-    // The time tells a repeated identical run apart from the previous one
-    const time = level === "busy" ? "" : `（${new Date().toLocaleTimeString("ja-JP")}）`;
-    const message: StatusMessage = { type: "status", text: text + time, level, failures };
     // Like render requests, a status posted before "ready" would be lost
     ready.then(
       () => {
-        if (this.panel === panel) panel.webview.postMessage(message);
+        if (this.panel === panel && this.latestStatus === status) {
+          panel.webview.postMessage(status);
+        }
       },
       () => undefined
     );
@@ -168,32 +187,24 @@ export class WebviewRenderer implements Renderer {
   private async renderWithRetry(
     code: string,
     options: RenderOptions,
-    cacheKey: string,
-    label: string | undefined
+    cacheKey: string
   ): Promise<string> {
-    const target = label ? `: ${label}` : "";
     try {
-      return await this.renderOne(code, options, cacheKey, `SVG生成中${target}`);
+      return await this.renderOne(code, options, cacheKey);
     } catch (err) {
       if (!(err instanceof RenderTimeoutError)) throw err;
       // Not expected once the ready handshake is in place. Logged so that an
       // unknown cause of lost replies stays visible instead of being masked.
       const firstLine = code.split("\n", 1)[0];
       this.log.warn(`${err.message}; retrying once. Diagram: ${firstLine}`);
-      return this.renderOne(
-        code,
-        options,
-        cacheKey,
-        `SVG生成中（応答が無いため送り直し）${target}`
-      );
+      return this.renderOne(code, options, cacheKey);
     }
   }
 
   private async renderOne(
     code: string,
     options: RenderOptions,
-    cacheKey: string,
-    statusText: string
+    cacheKey: string
   ): Promise<string> {
     const { panel, ready } = this.getOrCreatePanel();
     // Start the render timeout only after the webview is listening, so
@@ -204,9 +215,6 @@ export class WebviewRenderer implements Renderer {
       () =>
         new Error(`Renderer webview did not become ready within ${READY_TIMEOUT_MS}ms`)
     );
-
-    const status: StatusMessage = { type: "status", text: statusText, level: "busy" };
-    panel.webview.postMessage(status);
 
     const requestId = crypto.randomUUID();
 

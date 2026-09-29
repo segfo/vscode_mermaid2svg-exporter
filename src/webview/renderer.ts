@@ -1,6 +1,7 @@
 import mermaid from "mermaid";
 import type {
   ExtensionMessage,
+  FailedBlock,
   RenderRequest,
   RenderResponse,
   RenderErrorResponse,
@@ -66,32 +67,52 @@ function element<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-function setStatus(status: Omit<StatusMessage, "type">): void {
+function progressBar(done: number, total: number): HTMLElement {
+  const fill = element("div", undefined, "fill");
+  fill.style.width = `${total > 0 ? (done / total) * 100 : 0}%`;
+  const bar = element("div", undefined, "bar");
+  bar.append(fill);
+  const progress = element("div", undefined, "progress");
+  progress.append(bar, element("span", `${done} / ${total} ブロック`, "count"));
+  return progress;
+}
+
+function failureTable(failures: FailedBlock[]): HTMLElement {
+  const table = element("table");
+  const header = element("tr");
+  for (const title of ["ブロック", "開始行", "段階", "理由"]) {
+    header.append(element("th", title));
+  }
+  table.append(header);
+  for (const failure of failures) {
+    const row = element("tr");
+    row.append(
+      element("td", String(failure.block)),
+      element("td", String(failure.line)),
+      element("td", failure.stage),
+      element("td", failure.reason, "reason")
+    );
+    table.append(row);
+  }
+  return table;
+}
+
+function setStatus(status: StatusMessage): void {
   const container = document.getElementById("status");
   if (!container) return;
-  container.dataset.level = status.level;
 
-  const children: HTMLElement[] = [element("div", status.text, "status-text")];
-  const failures = status.failures ?? [];
-  if (failures.length > 0) {
-    children.push(element("div", `失敗したブロック（${failures.length}件）`, "failures-title"));
-    const table = element("table");
-    const header = element("tr");
-    for (const title of ["ブロック", "開始行", "段階", "理由"]) {
-      header.append(element("th", title));
-    }
-    table.append(header);
-    for (const failure of failures) {
-      const row = element("tr");
-      row.append(
-        element("td", String(failure.block)),
-        element("td", String(failure.line)),
-        element("td", failure.stage),
-        element("td", failure.reason, "reason")
-      );
-      table.append(row);
-    }
-    children.push(table);
+  const children: HTMLElement[] = [element("div", status.title, "status-text")];
+  if (status.state === "exporting") {
+    container.dataset.state = "exporting";
+    children.push(progressBar(status.done, status.total));
+  } else if (status.failures.length === 0) {
+    container.dataset.state = "done";
+  } else {
+    container.dataset.state = "failed";
+    children.push(
+      element("div", `失敗したブロック（${status.failures.length}件）`, "failures-title"),
+      failureTable(status.failures)
+    );
   }
   container.replaceChildren(...children);
 }
@@ -104,8 +125,6 @@ window.addEventListener("message", (event) => {
     setStatus(message);
   }
 });
-
-setStatus({ text: "待機中", level: "done" });
 
 // VS Code flushes messages queued during load after at most 200ms, even if this
 // script has not run yet; requests delivered before the listener exists are lost.
